@@ -63,7 +63,7 @@ is a new version it:
 2. Runs `codesign --verify --deep --strict`, `spctl -a -t exec -vv` and `xcrun stapler validate` on the app and the
    disk image.
 3. Checks that the Developer ID Team ID is the expected one.
-4. Runs `brew style`, `brew audit --cask --strict --online --signing`, and an install and uninstall.
+4. Runs `brew style`, `brew audit --cask --strict --online`, and an install and uninstall.
 5. Opens a pull request. Nothing is pushed to `main` directly.
 
 If any step fails, no pull request is opened and the tap stays on the last good version.
