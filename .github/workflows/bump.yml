@@ -159,9 +159,9 @@ jobs:
 
           info="$(codesign -dv --verbose=4 "$app" 2>&1)"
           team="$(printf '%s\n' "$info" | sed -n 's/^TeamIdentifier=//p')"
-          printf '%s\n' "$info" | grep -q '^Authority=Developer ID Application:' \
+          grep -q '^Authority=Developer ID Application:' <<< "$info" \
             || { echo "::error::Not signed with a Developer ID Application certificate."; exit 1; }
-          printf '%s\n' "$info" | grep -Eq 'flags=0x[0-9a-f]+\(.*runtime.*\)' \
+          grep -Eq 'flags=0x[0-9a-f]+\(.*runtime.*\)' <<< "$info" \
             || { echo "::error::Hardened runtime is not enabled."; exit 1; }
           if [ "$team" != "$EXPECTED_TEAM_ID" ]; then
             echo "::error::Team ID is '$team', expected '$EXPECTED_TEAM_ID'. Not bumping."; exit 1

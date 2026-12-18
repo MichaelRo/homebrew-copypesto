@@ -1,6 +1,6 @@
 cask "pesto" do
-  version "1.11.0"
-  sha256 "79d6aabbcf1edc1edfa3ec90f0ad8bc0e3a8718cdbd2d19929048bd39b171e56"
+  version "1.12.0"
+  sha256 "55d183ff8ce2ebf18ce7ea159b4df814750d4797dfb8bcd93c86857d89332880"
 
   url "https://github.com/MichaelRo/copypesto/releases/download/v#{version}/Pesto-#{version}.dmg"
   name "Pesto"
