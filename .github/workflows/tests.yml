@@ -65,7 +65,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if git diff --diff-filter=A --name-only "$BASE"...HEAD -- Casks/pesto.rb | grep -q .; then
+          if [[ -n "$(git diff --diff-filter=A --name-only "$BASE"...HEAD -- Casks/pesto.rb)" ]]; then
             brew audit --cask --new michaelro/copypesto/pesto
           else
             echo "Casks/pesto.rb is not new in this pull request. Skipping."
