@@ -23,34 +23,31 @@ defaults:
     shell: bash
 
 jobs:
-  bump:
-    runs-on: macos-15
-    timeout-minutes: 30
+  # Runs on Linux: most runs find nothing new, and GitHub cancels a job that waits 15 minutes for a free Mac.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
-      contents: write        # push the bump branch
-      pull-requests: write   # open the pull request
-      actions: write         # dispatch tests.yml on the bump branch (GITHUB_TOKEN pushes do not trigger it)
+      contents: read
     env:
-      GH_TOKEN: ${{ github.token }}
-      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_ANALYTICS: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
       EXPECTED_TEAM_ID: ${{ vars.PESTO_TEAM_ID }}
       DRY_RUN: ${{ inputs.dry_run }}
       MIN_VERSION: "1.0.1"
-      BUNDLE_ID: net.copypesto.pesto
       APPCAST_URL: https://copypesto.net/appcast.xml
+    outputs:
+      bump: ${{ steps.plan.outputs.bump }}
+      current: ${{ steps.plan.outputs.current }}
+      version: ${{ steps.appcast.outputs.version }}
+      url: ${{ steps.appcast.outputs.url }}
+      length: ${{ steps.appcast.outputs.length }}
     steps:
       - name: Check out the tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Link the checkout as the tap
+      - name: Check the tap's own files
         run: |
-          mkdir -p "$(brew --repo)/Library/Taps/michaelro"
-          ln -s "$GITHUB_WORKSPACE" "$(brew --repo)/Library/Taps/michaelro/homebrew-copypesto"
-          brew trust michaelro/copypesto 2>/dev/null || true
-          mkdir -p "$RUNNER_TEMP/work"
           test -f Casks/pesto.rb || { echo "::error::Casks/pesto.rb is missing. Add the first version by hand (see README, 'First release')."; exit 1; }
           test -n "$EXPECTED_TEAM_ID" || { echo "::error::Repository variable PESTO_TEAM_ID is empty."; exit 1; }
           [[ "$EXPECTED_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::PESTO_TEAM_ID is not 10 letters and digits."; exit 1; }
@@ -59,8 +56,8 @@ jobs:
         id: appcast
         run: |
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 30 \
-            --output "$RUNNER_TEMP/work/appcast.xml" "$APPCAST_URL"
-          python3 -I - "$RUNNER_TEMP/work/appcast.xml" >> "$GITHUB_OUTPUT" <<'PY'
+            --output "$RUNNER_TEMP/appcast.xml" "$APPCAST_URL"
+          python3 -I - "$RUNNER_TEMP/appcast.xml" >> "$GITHUB_OUTPUT" <<'PY'
           import re, sys
           import xml.etree.ElementTree as ET
           S = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
@@ -108,13 +105,42 @@ jobs:
           echo "bump=true" >> "$GITHUB_OUTPUT"
           echo "current=$current" >> "$GITHUB_OUTPUT"
 
+  bump:
+    needs: check
+    if: needs.check.outputs.bump == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write        # push the bump branch
+      pull-requests: write   # open the pull request
+      actions: write         # dispatch tests.yml on the bump branch (GITHUB_TOKEN pushes do not trigger it)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      EXPECTED_TEAM_ID: ${{ vars.PESTO_TEAM_ID }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      BUNDLE_ID: net.copypesto.pesto
+      APPCAST_URL: https://copypesto.net/appcast.xml
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Check out the tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Link the checkout as the tap
+        run: |
+          mkdir -p "$(brew --repo)/Library/Taps/michaelro"
+          ln -s "$GITHUB_WORKSPACE" "$(brew --repo)/Library/Taps/michaelro/homebrew-copypesto"
+          brew trust michaelro/copypesto 2>/dev/null || true
+          mkdir -p "$RUNNER_TEMP/work"
+
       - name: Download the disk image and check its hash
         id: dmg
-        if: steps.plan.outputs.bump == 'true'
         env:
-          VERSION: ${{ steps.appcast.outputs.version }}
-          URL: ${{ steps.appcast.outputs.url }}
-          LENGTH: ${{ steps.appcast.outputs.length }}
+          URL: ${{ needs.check.outputs.url }}
+          LENGTH: ${{ needs.check.outputs.length }}
         run: |
           cd "$RUNNER_TEMP/work"
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 600 -o "Pesto-$VERSION.dmg" "$URL"
@@ -132,9 +158,6 @@ jobs:
           echo "sha256=$actual" >> "$GITHUB_OUTPUT"
 
       - name: Verify signing and notarization
-        if: steps.plan.outputs.bump == 'true'
-        env:
-          VERSION: ${{ steps.appcast.outputs.version }}
         run: |
           cd "$RUNNER_TEMP/work"
           dmg="Pesto-$VERSION.dmg"
@@ -177,9 +200,8 @@ jobs:
           echo "Verified: Team ID $team, bundle $BUNDLE_ID $VERSION."
 
       - name: Report (dry run)
-        if: steps.plan.outputs.bump == 'true' && env.DRY_RUN == 'true'
+        if: env.DRY_RUN == 'true'
         env:
-          VERSION: ${{ steps.appcast.outputs.version }}
           SHA: ${{ steps.dmg.outputs.sha256 }}
         run: |
           {
@@ -191,9 +213,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Rewrite the cask
-        if: steps.plan.outputs.bump == 'true' && env.DRY_RUN != 'true'
+        if: env.DRY_RUN != 'true'
         env:
-          VERSION: ${{ steps.appcast.outputs.version }}
           SHA: ${{ steps.dmg.outputs.sha256 }}
         run: |
           [ "$(grep -c '^  version "' Casks/pesto.rb)" = 1 ] && [ "$(grep -c '^  sha256 "' Casks/pesto.rb)" = 1 ] \
@@ -204,7 +225,7 @@ jobs:
           git diff -- Casks/pesto.rb
 
       - name: Style, audit, install, uninstall
-        if: steps.plan.outputs.bump == 'true' && env.DRY_RUN != 'true'
+        if: env.DRY_RUN != 'true'
         run: |
           brew style --cask michaelro/copypesto/pesto
           brew audit --cask --strict --online michaelro/copypesto/pesto
@@ -215,11 +236,10 @@ jobs:
           test ! -e /Applications/Pesto.app
 
       - name: Open the pull request
-        if: steps.plan.outputs.bump == 'true' && env.DRY_RUN != 'true'
+        if: env.DRY_RUN != 'true'
         env:
-          VERSION: ${{ steps.appcast.outputs.version }}
           SHA: ${{ steps.dmg.outputs.sha256 }}
-          CURRENT: ${{ steps.plan.outputs.current }}
+          CURRENT: ${{ needs.check.outputs.current }}
         run: |
           branch="bump/pesto-$VERSION"
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
